@@ -1,0 +1,182 @@
+# =============================================================================
+# Mini-Redis Declarative Command Verification File
+# =============================================================================
+# Run against a live server you started:
+#   python scripts\run_command_file.py --port 6379
+#   python scripts\run_command_file.py --port 6379 --verbose
+#
+# Or run standalone (auto-launches build\redis_server.exe):
+#   python scripts\run_command_file.py
+#
+# Syntax:
+#   <COMMAND> => <EXACT_EXPECTED_OUTPUT>   (use \n for multi-line array output)
+#   @CONTAINS <COMMAND> => <SUBSTRING>     (verify reply contains substring)
+#   @MODE RESP2                            (switch to standard RESP2 wire framing)
+#   @MODE INLINE                           (switch to easy-worded plain-text mode)
+#   @SLEEP <seconds>                       (pause, e.g. to verify TTL expiration)
+# =============================================================================
+
+@MODE RESP2
+
+# --- 1. General & Connection ---
+FLUSHALL => OK
+PING => PONG
+PING "hello mini-redis" => "hello mini-redis"
+ECHO "resp2 works" => "resp2 works"
+COMMAND => (empty array)
+@CONTAINS NOTACOMMAND => unknown command
+
+# --- 2. Strings & Counters ---
+SET name "Ashot" => OK
+GET name => "Ashot"
+GET missing_key => (nil)
+APPEND name " P." => (integer) 8
+GET name => "Ashot P."
+GETRANGE name 0 4 => "Ashot"
+GETRANGE name -2 -1 => "P."
+STRLEN name => (integer) 8
+SET name "ignored" NX => (nil)
+SET name "Ashot Petrossian" XX => OK
+GET name => "Ashot Petrossian"
+MSET k1 "one" k2 "two" => OK
+MGET k1 missing_key k2 => 1) "one"\n2) (nil)\n3) "two"
+INCR visits => (integer) 1
+INCRBY visits 9 => (integer) 10
+DECR visits => (integer) 9
+DECRBY visits 4 => (integer) 5
+
+# --- 3. Lists ---
+LPUSHX tasks "nope" => (integer) 0
+RPUSH tasks "build" "test" "ship" => (integer) 3
+LPUSH tasks "plan" => (integer) 4
+LRANGE tasks 0 -1 => 1) "plan"\n2) "build"\n3) "test"\n4) "ship"
+LINSERT tasks BEFORE "test" "review" => (integer) 5
+LINDEX tasks -1 => "ship"
+LSET tasks 0 "start" => OK
+LPOP tasks => "start"
+RPOP tasks 2 => 1) "ship"\n2) "test"
+LLEN tasks => (integer) 2
+RPUSH nums 30 4 100 2 => (integer) 4
+SORT nums => 1) "2"\n2) "4"\n3) "30"\n4) "100"
+SORT nums DESC => 1) "100"\n2) "30"\n3) "4"\n4) "2"
+LSORT nums => 1) "100"\n2) "2"\n3) "30"\n4) "4"
+
+# --- 4. Hashes ---
+HSET user:1 name "Ashot" lang "C++20" role "dev" => (integer) 3
+HSET user:1 lang "C++20/STL" => (integer) 0
+HGET user:1 lang => "C++20/STL"
+HEXISTS user:1 name => (integer) 1
+HLEN user:1 => (integer) 3
+HSTRLEN user:1 name => (integer) 5
+HKEYS user:1 => 1) "lang"\n2) "name"\n3) "role"
+HVALS user:1 => 1) "C++20/STL"\n2) "Ashot"\n3) "dev"
+HGETALL user:1 => 1) "lang"\n2) "C++20/STL"\n3) "name"\n4) "Ashot"\n5) "role"\n6) "dev"
+HDEL user:1 role => (integer) 1
+HLEN user:1 => (integer) 2
+
+# --- 5. Sets & Set Algebra ---
+SADD s1 a b c => (integer) 3
+SADD s2 b c d => (integer) 3
+SMEMBERS s1 => 1) "a"\n2) "b"\n3) "c"
+SCARD s1 => (integer) 3
+SISMEMBER s1 b => (integer) 1
+SISMEMBER s1 z => (integer) 0
+SINTER s1 s2 => 1) "b"\n2) "c"
+SDIFF s1 s2 => 1) "a"
+SUNION s1 s2 => 1) "a"\n2) "b"\n3) "c"\n4) "d"
+SREM s2 d => (integer) 1
+SCARD s2 => (integer) 2
+
+# --- 6. Sorted Sets (ZSets) ---
+ZADD scores 100 alice 250.5 bob 50 zoe => (integer) 3
+ZADD scores 300 alice => (integer) 0
+ZCARD scores => (integer) 3
+ZSCORE scores bob => "250.5"
+ZRANGE scores 0 -1 WITHSCORES => 1) "zoe"\n2) "50"\n3) "bob"\n4) "250.5"\n5) "alice"\n6) "300"
+ZREM scores bob => (integer) 1
+ZCARD scores => (integer) 2
+
+# --- 7. TTL / Expiration & Type Safety ---
+SET temp "stay" EX 30 => OK
+@CONTAINS TTL temp => (integer) 30
+PERSIST temp => (integer) 1
+TTL temp => (integer) -1
+SET fast "poof" PX 150 => OK
+GET fast => "poof"
+@SLEEP 0.25
+GET fast => (nil)
+TTL fast => (integer) -2
+@CONTAINS LPUSH name "wrongtype" => WRONGTYPE
+TYPE user:1 => hash
+TYPE scores => zset
+TYPE missing_key => none
+EXISTS name tasks user:1 s1 scores missing_key => (integer) 5
+KEYS user:* => 1) "user:1"
+
+# --- 8. Easy-Worded Inline Mode & Shared Database Proof ---
+@MODE INLINE
+PING => PONG
+SET easy_key "plain text works" => OK
+GET easy_key => "plain text works"
+GET name => "Ashot Petrossian"
+INCR inline_counter => (integer) 1
+INCR inline_counter => (integer) 2
+
+# Switch back to RESP2 and verify it sees everything written by Inline!
+@MODE RESP2
+GET easy_key => "plain text works"
+GET inline_counter => "2"
+DEL easy_key inline_counter => (integer) 2
+
+# --- 9. Failure, Boundary & Error-Handling Cases (RESP2) ---
+# Wrong arity (missing or extra arguments)
+@CONTAINS GET => wrong number of arguments
+@CONTAINS SET only_key => wrong number of arguments
+@CONTAINS MSET k1 v1 odd_key => wrong number of arguments
+@CONTAINS HSET user:1 odd_field => wrong number of arguments
+@CONTAINS ZADD scores 10 => wrong number of arguments
+@CONTAINS DEL => wrong number of arguments
+@CONTAINS EXISTS => wrong number of arguments
+
+# Invalid option combinations & bad expire times
+@CONTAINS SET bad x EX 0 => invalid expire time
+@CONTAINS SET bad x EX -5 => invalid expire time
+@CONTAINS SET bad x PX 0 => invalid expire time
+@CONTAINS SET bad x NX XX => not compatible
+@CONTAINS SET bad x BADOPT => syntax error
+
+# Numeric parsing, overflow & underflow errors
+@CONTAINS INCR name => not an integer
+@CONTAINS INCRBY visits notanint => not an integer
+SET max64 9223372036854775807 => OK
+@CONTAINS INCR max64 => overflow
+SET min64 -9223372036854775808 => OK
+@CONTAINS DECR min64 => overflow
+@CONTAINS DECRBY visits -9223372036854775808 => overflow
+
+# List / Set / ZSet invalid arguments & bounds
+@CONTAINS LPOP tasks -1 => must be positive
+@CONTAINS RPOP tasks -2 => must be positive
+@CONTAINS SPOP s1 -1 => must be positive
+@CONTAINS LSET tasks 999 x => index out of range
+@CONTAINS LSET missing_list 0 x => no such key
+@CONTAINS LINSERT tasks MIDDLE x y => syntax error
+LINSERT tasks BEFORE missing_pivot x => (integer) -1
+LINSERT missing_list BEFORE a x => (integer) 0
+@CONTAINS SORT tasks => can't be converted into double
+@CONTAINS ZADD scores not_a_float x => not a valid float
+@CONTAINS ZADD scores nan x => not a valid float
+@CONTAINS ZRANGE scores 0 -1 BADOPT => syntax error
+
+# WRONGTYPE matrix across all 5 types
+@CONTAINS GET tasks => WRONGTYPE
+@CONTAINS GET user:1 => WRONGTYPE
+@CONTAINS GET s1 => WRONGTYPE
+@CONTAINS GET scores => WRONGTYPE
+@CONTAINS HSET name f v => WRONGTYPE
+@CONTAINS SADD name m => WRONGTYPE
+@CONTAINS ZADD name 1 m => WRONGTYPE
+@CONTAINS SINTER s1 name => WRONGTYPE
+@CONTAINS SDIFF s1 name => WRONGTYPE
+@CONTAINS SUNION s1 name => WRONGTYPE
+

@@ -1,0 +1,28 @@
+# Build outputs
+build/
+cmake-build-*/
+out/
+*.exe
+*.out
+*.obj
+*.o
+*.a
+*.lib
+*.pdb
+
+# SQLite runtime database files
+*.db
+*.db-wal
+*.db-shm
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.db-journal
+
+# IDE / OS metadata
+.vscode/
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
